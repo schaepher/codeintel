@@ -128,6 +128,7 @@ codeintel query table-path orders settlement --repo <你的仓库>
 | `codeintel domains [--yaml wiki.yaml]` | AI 归纳业务域初稿写回 `wiki.yaml` |
 | `codeintel list` / `codeintel workspace init` | 已注册仓库台账 / 按需创建 git worktree |
 | `codeintel export graph --type <类型>` | 导出 mermaid/dot 图（callees / value-trace / lifecycle / modules） |
+| `codeintel export chain --from <A> --to <B>` | 导出调用链的 3D 分层 HTML（calls 边集；`--out` 省略写 stdout） |
 | `codeintel clean --repo <path>` | 破坏性清空 `.codeintel/`（**含人工规则/问答/时序图**；`--force` 不确认；默认保留包级缓存，`--purge-cache` 连缓存一起删） |
 
 全部查询支持 `--json`（结构化输出，契约见 `docs/json-contract.md`）与

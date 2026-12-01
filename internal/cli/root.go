@@ -125,6 +125,11 @@ const usageText = `codeintel - Go 代码库智能索引与查询（MVP）
   codeintel query trace-forward <field> --func <func>
                                   字段后续使用正向追踪
   codeintel export [--out json]   导出双层索引 JSON（字段 → 产生者/消费者）
+  codeintel export chain --from <A> --to <B> [--max-depth N] [--out <file.html>]
+                 [--repo <path>]
+                                  导出两符号间调用链的 3D 分层 HTML（calls
+                                  边集；--out 省略时 HTML 写 stdout；包为层、
+                                  函数为节点、调用/回调边着色）
   codeintel clean --repo <path>    删除仓库的索引数据库
   codeintel query enums [--include-untyped] [--repo <path>]
                                   枚举权威清单（默认只返回有类型枚举）

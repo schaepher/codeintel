@@ -1,0 +1,1288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>3D 代码调用链分层地图</title>
+<style>
+  /* ========== 全局样式（深色主题） ========== */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0b0f1a;
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    color: #dce4f0;
+  }
+  #scene-container { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  .panel {
+    position: fixed; z-index: 10;
+    background: rgba(13, 18, 33, 0.88);
+    border: 1px solid rgba(120, 150, 200, 0.25);
+    border-radius: 10px;
+    padding: 14px 16px;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+    font-size: 13px;
+  }
+
+  /* 左上：信息面板 */
+  #info-panel { top: 16px; left: 16px; width: 286px; max-height: calc(100vh - 150px); overflow-y: auto; }
+  #info-panel h1 { font-size: 15px; color: #ffffff; margin-bottom: 8px; letter-spacing: 0.5px; }
+  #chain-title { font-size: 13px; color: #7fd4ff; line-height: 1.5; margin-bottom: 3px; }
+  #chain-meta { font-size: 11px; color: #8fa3c8; line-height: 1.55; margin-bottom: 2px; white-space: pre-line; }
+  .section-title {
+    font-size: 12px; color: #8fa3c8; margin: 12px 0 6px;
+    border-bottom: 1px solid rgba(120, 150, 200, 0.18); padding-bottom: 4px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .section-title button {
+    flex: none; padding: 1px 8px; font-size: 10px; border-radius: 4px;
+  }
+  .layer-row { padding: 3px 0; display: flex; align-items: center; gap: 8px; }
+  .layer-badge {
+    display: inline-block; min-width: 30px; text-align: center;
+    background: rgba(79, 195, 247, 0.18); color: #4fc3f7;
+    border: 1px solid rgba(79, 195, 247, 0.4);
+    border-radius: 4px; font-size: 11px; padding: 1px 4px; font-weight: bold;
+  }
+  .layer-names { color: #b8c6dd; font-size: 12px; line-height: 1.5; }
+  .legend-item { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: #b8c6dd; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+  .line-sample { width: 22px; height: 0; flex-shrink: 0; border-top: 2px solid; }
+  .line-sample.cross { border-color: #ff8a3d; }
+  .line-sample.intra { border-color: #8fa3b8; opacity: 0.8; }
+  .line-sample.callback { border-color: #ffd54f; border-top-style: dashed; }
+  .line-sample.dep   { border-color: #9b8cff; border-top-style: dashed; }
+  #warning {
+    display: none; margin-top: 10px; padding: 8px 10px;
+    background: rgba(255, 138, 61, 0.12); border: 1px solid rgba(255, 138, 61, 0.45);
+    border-radius: 6px; color: #ffb98a; font-size: 12px; white-space: pre-wrap;
+  }
+
+  /* 调用链列表 */
+  #chain-list { max-height: 310px; overflow-y: auto; padding-right: 2px; }
+  .chain-row {
+    display: flex; align-items: center; gap: 7px;
+    padding: 2px 4px; border-radius: 5px; cursor: pointer;
+    line-height: 1.45;
+  }
+  .chain-row:hover { background: rgba(79, 195, 247, 0.12); }
+  .chain-row.active { background: rgba(79, 195, 247, 0.24); }
+  .chain-step {
+    flex: none; min-width: 18px; text-align: center;
+    color: #4fc3f7; font-size: 10px; font-weight: bold;
+    border: 1px solid rgba(79, 195, 247, 0.35); border-radius: 4px;
+  }
+  .chain-nm { flex: 1; min-width: 0; color: #dce4f0; font-size: 11.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chain-pk { flex: none; max-width: 92px; color: #6d7f9e; font-size: 9.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chain-kind { flex: none; font-size: 8.5px; color: #ffd54f; }
+
+  /* 选中节点详情 */
+  #detail {
+    display: none; margin-top: 10px; padding: 8px 10px;
+    background: rgba(79, 195, 247, 0.07);
+    border: 1px solid rgba(79, 195, 247, 0.25);
+    border-radius: 6px; font-size: 11px; line-height: 1.7; color: #b8c6dd;
+    word-break: break-all;
+  }
+  #detail.show { display: block; }
+  #detail b { color: #7fd4ff; }
+  #detail .k { color: #8fa3c8; }
+
+  /* 右上：控制面板 */
+  #control-panel { top: 16px; right: 16px; width: 196px; }
+  #control-panel label { display: flex; align-items: center; gap: 7px; padding: 4px 0; cursor: pointer; color: #b8c6dd; }
+  #control-panel input[type="checkbox"] { accent-color: #4fc3f7; cursor: pointer; }
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+  button {
+    flex: 1; padding: 6px 10px; border-radius: 6px; cursor: pointer;
+    background: rgba(79, 195, 247, 0.14); color: #7fd4ff;
+    border: 1px solid rgba(79, 195, 247, 0.45); font-size: 12px;
+    transition: background 0.15s;
+  }
+  button:hover { background: rgba(79, 195, 247, 0.3); }
+  button.primary { background: rgba(79, 195, 247, 0.3); color: #fff; font-weight: bold; }
+
+  /* 悬停提示 */
+  #tooltip {
+    position: fixed; z-index: 30; display: none; pointer-events: none;
+    background: rgba(10, 14, 26, 0.94); border: 1px solid rgba(79, 195, 247, 0.5);
+    border-radius: 6px; padding: 8px 11px; font-size: 12px; line-height: 1.7;
+    color: #dce4f0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); max-width: 330px;
+    word-break: break-all;
+  }
+  #tooltip b { color: #7fd4ff; font-size: 13px; }
+
+  /* 底部：JSON 编辑面板 */
+  #json-panel { bottom: 16px; left: 16px; right: 16px; max-width: 780px; }
+  #json-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: #8fa3c8; font-size: 12px; gap: 10px; }
+  #json-header button { flex: none; padding: 3px 12px; }
+  #json-input {
+    width: 100%; height: 158px; resize: vertical;
+    background: rgba(5, 8, 16, 0.85); color: #a8d8b0;
+    border: 1px solid rgba(120, 150, 200, 0.25); border-radius: 6px;
+    font-family: Consolas, "Courier New", monospace; font-size: 12px;
+    padding: 8px; line-height: 1.5; outline: none;
+  }
+  .json-hint { margin-top: 6px; color: #6d7f9e; font-size: 11px; line-height: 1.5; }
+  #json-panel.collapsed #json-input, #json-panel.collapsed .btn-row, #json-panel.collapsed .json-hint { display: none; }
+
+  /* 加载失败兜底 */
+  #fatal {
+    display: none; position: fixed; inset: 0; z-index: 50;
+    align-items: center; justify-content: center; text-align: center;
+    background: #0b0f1a; color: #ffb98a; font-size: 14px; line-height: 1.8; padding: 24px;
+  }
+</style>
+</head>
+<body>
+
+<div id="scene-container"></div>
+
+<!-- 左上：信息面板 -->
+<div id="info-panel" class="panel">
+  <h1>🌐 3D 代码调用链分层地图</h1>
+  <div id="chain-title">加载中…</div>
+  <div id="chain-meta"></div>
+  <div class="section-title" id="chain-section-title">
+    <span>调用链（点击定位）</span>
+    <button id="btn-play" title="按顺序高亮链上函数">▶ 播放</button>
+  </div>
+  <div id="chain-list"></div>
+  <div class="section-title">包层级（上层依赖下层）</div>
+  <div id="layer-list"></div>
+  <div class="section-title">图例</div>
+  <div id="legend"></div>
+  <div id="warning"></div>
+  <div id="detail"></div>
+</div>
+
+<!-- 右上：控制面板 -->
+<div id="control-panel" class="panel">
+  <div class="section-title" style="margin-top:0">显示控制</div>
+  <label><input type="checkbox" id="cb-planes" checked> 显示平面</label>
+  <label><input type="checkbox" id="cb-intra" checked> 显示同包边</label>
+  <label><input type="checkbox" id="cb-cross" checked> 显示跨包边</label>
+  <label><input type="checkbox" id="cb-callback" checked> 显示回调边</label>
+  <label><input type="checkbox" id="cb-dep" checked> 显示包依赖边</label>
+  <div class="btn-row">
+    <button id="btn-reset">重置视角</button>
+    <button id="btn-rerender">重新渲染</button>
+  </div>
+  <div style="margin-top:10px;color:#6d7f9e;font-size:11px;line-height:1.6">
+    左键拖拽旋转 · 滚轮缩放<br>右键平移 · 点击节点高亮
+  </div>
+</div>
+
+<!-- 悬停提示 -->
+<div id="tooltip"></div>
+
+<!-- 底部：JSON 编辑面板 -->
+<div id="json-panel" class="panel collapsed">
+  <div id="json-header">
+    <span>📊 调用链 JSON（支持 codeintel query path --json / chain 格式）</span>
+    <button id="btn-toggle-json">展开</button>
+  </div>
+  <textarea id="json-input" spellcheck="false"></textarea>
+  <div class="btn-row">
+    <button id="btn-load" class="primary">加载数据</button>
+  </div>
+  <div class="json-hint">
+    支持：① chain 格式（链上节点 + 入边）② codeintel <code>query path &lt;A&gt; &lt;B&gt; --format calls --json</code> 输出
+    ③ packages / functions / calls 图数据。包名由 canonical ID 自动推导；calls 画实线，passes_to / passes_result 画虚线。
+  </div>
+</div>
+
+<div id="fatal">
+  <div>3D 视图初始化失败。<br>本页面通过 CDN 加载 Three.js，请检查网络后刷新。</div>
+</div>
+
+<!-- 通过 importmap 从 CDN 引入 Three.js 与 OrbitControls（ES Module 方式） -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ============================================================
+ * 1. 常量与内置示例数据
+ * ============================================================ */
+const LAYER_GAP = 10.5;        // 相邻两层平面之间的 Y 间距
+const NODE_RADIUS = 0.55;      // 函数节点球体半径
+const COLOR_CROSS = 0xff8a3d;  // 跨包调用边颜色（醒目橙）
+const COLOR_INTRA = 0x8fa3b8;  // 同包调用边颜色（淡灰蓝）
+const COLOR_CALLBACK = 0xffd54f; // 回调/参数传递边（黄色虚线）
+const COLOR_DEP   = 0x9b8cff;  // 包依赖边颜色（紫虚线）
+const PALETTE = [0x4fc3f7, 0xf06292, 0x81c784, 0xffd54f, 0xba68c8, 0x4db6ac, 0xff8a65, 0x7986cb];
+
+// 调用链数据：由 `codeintel export chain` 注入（JSON；包名可由 canonical ID 推导）
+const CHAIN_DATA = __CHAIN_DATA__;
+
+const EDGE_KIND_LABEL = {
+  calls: '调用',
+  passes_to: '参数/回调传递',
+  passes_result: '返回值传递',
+  dep: '包依赖'
+};
+
+/* ============================================================
+ * 2. 渲染期共享状态
+ * ============================================================ */
+let graph = null;            // 规范化后的图数据
+let depths = new Map();      // pkgId -> 层级 depth（越大越靠上）
+let pkgLayout = new Map();   // pkgId -> { center: Vector3, radius, size, depth }
+let nodePos = new Map();     // uid -> Vector3（节点世界坐标）
+let nodeMeshes = new Map();  // uid -> Mesh
+let nodeLabels = new Map();  // uid -> Sprite
+let pkgColorMap = new Map(); // pkgId -> 颜色
+let pkgById = new Map();     // pkgId -> package 对象
+let funcById = new Map();    // uid -> function 对象
+let pkgOfFunc = new Map();   // uid -> pkgId
+let edges = [];              // 所有边对象 { fromId, toId, type, kind, lineObj, arrow, baseOpacity }
+let planeObjs = [];          // 平面/边框/网格/标签 { obj, mat, baseOpacity }
+let graphRoot = null;        // 整个图的根 Group，便于整体重建
+let planeGroup = null, labelGroup = null;
+let selectedNode = null;     // 当前选中的函数 uid
+let sceneCenterY = 10;       // 场景中心 Y（重置视角用）
+let playTimer = null;        // 链路播放定时器
+let playIndex = 0;
+
+/* ============================================================
+ * 3. 基础场景：渲染器 / 相机 / 控制器 / 灯光
+ * ============================================================ */
+const container = document.getElementById('scene-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f1a);
+scene.fog = new THREE.Fog(0x0b0f1a, 140, 520);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 2000);
+camera.position.set(30, 34, 30);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 5;
+controls.maxDistance = 320;
+controls.target.set(0, 10, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x0b0f1a, 0.55);
+scene.add(hemi);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+dirLight.position.set(25, 45, 18);
+scene.add(dirLight);
+const fillLight = new THREE.DirectionalLight(0x88aaff, 0.35);
+fillLight.position.set(-20, 10, -24);
+scene.add(fillLight);
+
+/* ============================================================
+ * 4. 数据规范化
+ *
+ * 支持三种输入：
+ *   A. chain 格式：
+ *      { title, subtitle, source, chain: [ { id, name, package, file, line,
+ *        edge: { kind, line, confidence } } ... ], packageDeps? }
+ *   B. codeintel query path --format calls --json：
+ *      { from, to, length, path: [ { id, name, kind, line, edgeKind } ... ] }
+ *   C. 原图数据：{ packages, functions, calls, packageDeps }
+ *
+ * chain / path 会转换成 packages + functions + calls，包名从 canonical ID
+ * （symbol:go:<pkg>:<name>）推导，边取自相邻节点的入边。
+ * ============================================================ */
+function pkgFromId(id) {
+  let s = String(id || '');
+  if (s.startsWith('symbol:go:')) s = s.slice('symbol:go:'.length);
+  const method = s.indexOf(':(');
+  if (method >= 0) return s.slice(0, method);
+  const i = s.lastIndexOf(':');
+  return i > 0 ? s.slice(0, i) : '';
+}
+
+function shortPkg(pkg) {
+  let s = String(pkg || 'unknown');
+  // 去掉常见托管前缀，保留仓库内路径的可读尾部
+  s = s.replace(/^github\.com\/[^/]+\/[^/]+\//, '');
+  if (!s.includes('/')) return s;
+  const parts = s.split('/');
+  return parts.slice(-2).join('/');
+}
+
+function shortFuncName(name) {
+  const s = String(name || '?');
+  const m = /^\(([^)]*)\)\.(.+)$/.exec(s);
+  return m ? m[2] : s;
+}
+
+function truncateText(text, max) {
+  const s = String(text == null ? '' : text);
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+function uniquePackages(functions, declared) {
+  const seen = new Set();
+  const out = [];
+  const nameById = new Map();
+  if (Array.isArray(declared)) {
+    for (const p of declared) {
+      if (p && p.id != null) nameById.set(String(p.id), p.name || shortPkg(p.id));
+    }
+  }
+  for (const f of functions) {
+    const id = f.package || pkgFromId(f.id) || 'unknown';
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: nameById.get(id) || shortPkg(id) });
+  }
+  return out;
+}
+
+function derivePackageDeps(functions) {
+  const out = [];
+  const seen = new Set();
+  for (let i = 1; i < functions.length; i++) {
+    const a = functions[i - 1].package;
+    const b = functions[i].package;
+    if (!a || !b || a === b) continue;
+    const key = a + '\u0000' + b;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ from: a, to: b });
+  }
+  return out;
+}
+
+function fromChain(raw) {
+  if (!raw || !Array.isArray(raw.chain)) throw new Error('缺少 chain 数组');
+  if (raw.chain.length === 0) throw new Error('chain 为空');
+  const nodes = raw.chain.map((n, i) => {
+    if (!n || typeof n !== 'object') throw new Error('chain 第 ' + (i + 1) + ' 项不是对象');
+    const id = String(n.id || n.canonicalId || '');
+    const name = String(n.name || shortFuncName(id) || ('step-' + (i + 1)));
+    const pkg = String(n.package || pkgFromId(id) || 'unknown');
+    return {
+      id,
+      uid: (id || ('step-' + (i + 1))) + '#' + i,
+      name,
+      package: pkg,
+      file: String(n.file || n.file_path || ''),
+      line: Number.isFinite(Number(n.line ?? n.line_start)) ? Number(n.line ?? n.line_start) : 0,
+      kind: n.kind || 'function',
+      step: i,
+      incoming: (n.edge && typeof n.edge === 'object') ? n.edge
+        : (Array.isArray(raw.edges) && raw.edges[i - 1] ? raw.edges[i - 1] : (i > 0 ? { kind: 'calls' } : null))
+    };
+  });
+  const functions = nodes.map((n, i) => ({
+    uid: n.uid,
+    id: n.id,
+    name: n.name,
+    package: n.package,
+    file: n.file,
+    line: n.line,
+    kind: n.kind,
+    step: i,
+    incoming: n.incoming,
+    prevFile: i > 0 ? nodes[i - 1].file : '',
+    prevName: i > 0 ? nodes[i - 1].name : ''
+  }));
+  const calls = [];
+  for (let i = 1; i < functions.length; i++) {
+    const inc = functions[i].incoming || {};
+    calls.push({
+      from: functions[i - 1].uid,
+      to: functions[i].uid,
+      kind: inc.kind || 'calls',
+      line: Number.isFinite(Number(inc.line)) ? Number(inc.line) : null,
+      confidence: Number.isFinite(Number(inc.confidence)) ? Number(inc.confidence) : null,
+      step: i
+    });
+  }
+  const packages = uniquePackages(functions, raw.packages);
+  const packageDeps = Array.isArray(raw.packageDeps) && raw.packageDeps.length
+    ? raw.packageDeps.filter(d => d && d.from && d.to && d.from !== d.to)
+    : derivePackageDeps(functions);
+  const callbackCount = calls.filter(c => c.kind !== 'calls').length;
+  const meta = (calls.length) + ' 跳 · ' + functions.length + ' 个函数 · ' + packages.length + ' 个包'
+    + (callbackCount ? ' · ' + callbackCount + ' 条回调/传值边' : '');
+  return {
+    mode: 'chain',
+    title: raw.title || ('调用链 · ' + shortFuncName(functions[0].name) + ' → ' + shortFuncName(functions[functions.length - 1].name)),
+    subtitle: raw.subtitle || meta,
+    source: raw.source || '',
+    packages,
+    functions,
+    packageDeps,
+    calls
+  };
+}
+
+function fromPath(raw) {
+  if (!raw || !Array.isArray(raw.path) || raw.path.length === 0) throw new Error('缺少 path 数组');
+  const chain = raw.path.map((p, i) => ({
+    id: p.id,
+    name: p.name,
+    package: pkgFromId(p.id),
+    line: p.line,
+    kind: p.kind,
+    edge: i > 0 ? { kind: p.edgeKind || 'calls' } : null
+  }));
+  const first = chain[0].name || '';
+  const last = chain[chain.length - 1].name || '';
+  return fromChain({
+    chain,
+    title: 'codeintel 调用链 · ' + shortFuncName(first) + ' → ' + shortFuncName(last),
+    source: 'codeintel query path --format calls --json'
+  });
+}
+
+function fromGraph(raw) {
+  if (!Array.isArray(raw.packages) || !Array.isArray(raw.functions)) {
+    throw new Error('缺少 packages 或 functions 数组');
+  }
+  const packages = raw.packages.map(p => ({
+    id: String(p.id),
+    name: p.name || shortPkg(p.id)
+  }));
+  const functions = raw.functions.map((f, i) => ({
+    uid: String(f.id),
+    id: String(f.id),
+    name: f.name || shortFuncName(f.id) || ('func-' + i),
+    package: String(f.package || pkgFromId(f.id) || 'unknown'),
+    file: f.file || '',
+    line: Number(f.line) || 0,
+    kind: f.kind || 'function',
+    step: i,
+    incoming: null,
+    prevFile: '',
+    prevName: ''
+  }));
+  const calls = (Array.isArray(raw.calls) ? raw.calls : []).map(c => ({
+    from: String(c.from),
+    to: String(c.to),
+    kind: c.kind || 'calls',
+    line: Number.isFinite(Number(c.line)) ? Number(c.line) : null,
+    confidence: Number.isFinite(Number(c.confidence)) ? Number(c.confidence) : null,
+    step: null
+  }));
+  const packageDeps = (Array.isArray(raw.packageDeps) ? raw.packageDeps : []).filter(d => d && d.from && d.to && d.from !== d.to);
+  return {
+    mode: 'graph',
+    title: raw.title || '调用图',
+    subtitle: raw.subtitle || (functions.length + ' 个函数 · ' + packages.length + ' 个包 · ' + calls.length + ' 条边'),
+    source: raw.source || '',
+    packages,
+    functions,
+    packageDeps,
+    calls
+  };
+}
+
+function normalizeData(raw) {
+  if (!raw || typeof raw !== 'object') throw new Error('JSON 顶层必须是对象');
+  let data;
+  if (Array.isArray(raw.chain)) data = fromChain(raw);
+  else if (Array.isArray(raw.path)) data = fromPath(raw);
+  else data = fromGraph(raw);
+  if (!data.packages.length) throw new Error('没有可展示的包');
+  if (!data.functions.length) throw new Error('没有可展示的函数');
+  return data;
+}
+
+/* ============================================================
+ * 5. 分层 / 布局
+ * ============================================================ */
+// 依据 packageDeps（from 依赖 to，to 在下方）计算层级：
+//   - 不依赖任何包的包 depth = 0（最底层）
+//   - A 依赖 B => depth(A) = max(depth(A), depth(B) + 1)
+// Kahn 拓扑剥离；有环时环内包放同一层并给出警告。
+function computeDepths(packages, packageDeps) {
+  const ids = packages.map(p => p.id);
+  const idSet = new Set(ids);
+  const depsOf  = new Map(ids.map(id => [id, []]));
+  const rdepsOf = new Map(ids.map(id => [id, []]));
+  const outDeg  = new Map(ids.map(id => [id, 0]));
+
+  for (const d of packageDeps) {
+    if (!idSet.has(d.from) || !idSet.has(d.to) || d.from === d.to) continue;
+    depsOf.get(d.from).push(d.to);
+    rdepsOf.get(d.to).push(d.from);
+    outDeg.set(d.from, outDeg.get(d.from) + 1);
+  }
+
+  const depth = new Map(ids.map(id => [id, 0]));
+  const queue = ids.filter(id => outDeg.get(id) === 0);
+  const done = new Set(queue);
+
+  while (queue.length) {
+    const u = queue.shift();
+    for (const w of rdepsOf.get(u)) {
+      depth.set(w, Math.max(depth.get(w), depth.get(u) + 1));
+      outDeg.set(w, outDeg.get(w) - 1);
+      if (outDeg.get(w) === 0) { queue.push(w); done.add(w); }
+    }
+  }
+
+  const warnings = [];
+  const cyclic = ids.filter(id => !done.has(id));
+  if (cyclic.length) {
+    const maxD = Math.max(0, ...depth.values());
+    cyclic.forEach(id => depth.set(id, maxD));
+    warnings.push('⚠ 检测到包循环依赖：' + cyclic.join('、') +
+      '\n已将环内包放在同一层 L' + maxD + '，请检查 packageDeps。');
+  }
+  return { depth, warnings };
+}
+
+// 每个包一个 XZ 平面，Y = depth * LAYER_GAP；同层包沿 X 排列并居中。
+function layoutPackages(packages, functions, depth) {
+  const funcCount = new Map(packages.map(p => [p.id, 0]));
+  for (const f of functions) if (funcCount.has(f.package)) funcCount.set(f.package, funcCount.get(f.package) + 1);
+
+  const layers = new Map();
+  for (const p of packages) {
+    const d = depth.get(p.id) ?? 0;
+    if (!layers.has(d)) layers.set(d, []);
+    layers.get(d).push(p);
+  }
+
+  const isChain = graph && graph.mode === 'chain';
+  const sizeOf = (p) => {
+    const n = Math.max(1, funcCount.get(p.id));
+    if (isChain) {
+      // 链式图：同一包的节点沿 X 排成一行，平面用“长条”而不是正方形，
+      // 避免宽平面在投影里盖住上下层。
+      const width = n <= 1 ? 8.4 : (n - 1) * 8.8 + 8.4;
+      return { radius: width / 2, size: width, width, depth: 9 };
+    }
+    const radius = n <= 1 ? 2.5 : Math.max(2.8, Math.sqrt(n) * 1.8);
+    const size = radius * 2 + 3.2;
+    return { radius, size, width: size, depth: size };
+  };
+
+  const layerArrs = new Map();
+  for (const [d, pkgs] of layers) {
+    const arr = [];
+    let x = 0;
+    for (const p of pkgs) {
+      const { radius, size, width, depth } = sizeOf(p);
+      if (arr.length) x += arr[arr.length - 1].size / 2 + size / 2 + 4;
+      arr.push({ pkg: p, radius, size, width, depth, x });
+    }
+    layerArrs.set(d, arr);
+  }
+
+  const layout = new Map();
+  for (const [d, arr] of layerArrs) {
+    if (!arr.length) continue;
+    const cx = (arr[0].x + arr[arr.length - 1].x) / 2;
+    for (const item of arr) {
+      layout.set(item.pkg.id, {
+        center: new THREE.Vector3(item.x - cx, d * LAYER_GAP, 0),
+        radius: item.radius,
+        size: item.size,
+        width: item.width,
+        depthSize: item.depth,
+        depth: d
+      });
+    }
+  }
+  return layout;
+}
+
+// 包内函数沿圆环分布；chain 模式按 step 排序，使链上相邻节点落在相邻位置。
+function layoutFunctions(functions, layout) {
+  const byPkg = new Map();
+  for (const f of functions) {
+    if (!byPkg.has(f.package)) byPkg.set(f.package, []);
+    byPkg.get(f.package).push(f);
+  }
+  const pos = new Map();
+  for (const [pkgId, fs] of byPkg) {
+    const L = layout.get(pkgId);
+    if (!L) continue;
+    const ordered = fs.slice().sort((a, b) => (a.step ?? 0) - (b.step ?? 0));
+    const n = ordered.length;
+    const isChain = graph && graph.mode === 'chain';
+    ordered.forEach((f, i) => {
+      if (n === 1) {
+        pos.set(f.uid, new THREE.Vector3(L.center.x, L.center.y + 0.55, L.center.z));
+        return;
+      }
+      if (isChain) {
+        // 链式图：同包节点在平面内按 step 从左到右排开，便于看清“进入/离开”
+        const spacing = 8.8;
+        const start = -(n - 1) * spacing / 2;
+        pos.set(f.uid, new THREE.Vector3(
+          L.center.x + start + i * spacing,
+          L.center.y + 0.55,
+          L.center.z
+        ));
+        return;
+      }
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      pos.set(f.uid, new THREE.Vector3(
+        L.center.x + Math.cos(a) * L.radius,
+        L.center.y + 0.55,
+        L.center.z + Math.sin(a) * L.radius
+      ));
+    });
+  }
+  return pos;
+}
+
+/* ============================================================
+ * 6. 工具函数：文字标签 / 网格 / 资源释放
+ * ============================================================ */
+function makeLabel(text, colorHex, opts) {
+  const fontSize = (opts && opts.fontSize) || (String(text).length > 20 ? 30 : 34);
+  const font = '600 ' + fontSize + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
+  const canvas = document.createElement('canvas');
+  let ctx = canvas.getContext('2d');
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 28;
+  canvas.width = w;
+  canvas.height = 52;
+  ctx = canvas.getContext('2d');
+  ctx.font = font;
+  ctx.fillStyle = 'rgba(10, 14, 26, 0.80)';
+  ctx.fillRect(0, 0, w, 52);
+  ctx.strokeStyle = 'rgba(140, 170, 220, 0.45)';
+  ctx.strokeRect(0.5, 0.5, w - 1, 51);
+  ctx.fillStyle = '#' + new THREE.Color(colorHex).getHexString();
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 14, 27);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  const h = (opts && opts.height) || 1.32;
+  sprite.scale.set(w / 52 * h, h, 1);
+  sprite.renderOrder = 999;
+  return sprite;
+}
+
+function makeGrid(width, depth, div, colorHex) {
+  const pts = [];
+  const hw = width / 2, hd = depth / 2;
+  const sx = width / div, sz = depth / div;
+  for (let i = 0; i <= div; i++) {
+    const t = -hd + i * sz;
+    pts.push(new THREE.Vector3(-hw, 0, t), new THREE.Vector3(hw, 0, t));
+    const u = -hw + i * sx;
+    pts.push(new THREE.Vector3(u, 0, -hd), new THREE.Vector3(u, 0, hd));
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.10 });
+  return new THREE.LineSegments(geo, mat);
+}
+
+function disposeGroup(group) {
+  group.traverse(obj => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+    }
+  });
+}
+
+/* ============================================================
+ * 7. 平面 / 节点 / 边
+ * ============================================================ */
+function buildPlanes() {
+  planeGroup = new THREE.Group();
+  labelGroup = new THREE.Group();
+  planeObjs = [];
+  for (const [pkgId, L] of pkgLayout) {
+    const pkg = pkgById.get(pkgId);
+    const color = pkgColorMap.get(pkgId);
+    const y = L.center.y;
+    const w = L.width || L.size;
+    const dpt = L.depthSize || L.size;
+
+    const geo = new THREE.PlaneGeometry(w, dpt);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false });
+    const plane = new THREE.Mesh(geo, mat);
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(L.center.x, y, L.center.z);
+    planeGroup.add(plane);
+    planeObjs.push({ obj: plane, mat, baseOpacity: 0.05 });
+
+    const edgeGeo = new THREE.EdgesGeometry(geo);
+    const edgeMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.38 });
+    const border = new THREE.LineSegments(edgeGeo, edgeMat);
+    border.rotation.x = -Math.PI / 2;
+    border.position.copy(plane.position);
+    planeGroup.add(border);
+    planeObjs.push({ obj: border, mat: edgeMat, baseOpacity: 0.38 });
+
+    const grid = makeGrid(w, dpt, 4, color);
+    grid.position.set(L.center.x, y + 0.02, L.center.z);
+    planeGroup.add(grid);
+    planeObjs.push({ obj: grid, mat: grid.material, baseOpacity: 0.10 });
+
+    const label = makeLabel('L' + L.depth + ' · ' + (pkg ? pkg.name : pkgId), color, { height: 1.45 });
+    label.position.set(L.center.x - w / 2, y + 0.8, L.center.z + dpt / 2 + 0.6);
+    labelGroup.add(label);
+    planeObjs.push({ obj: label, mat: label.material, baseOpacity: 1 });
+  }
+  graphRoot.add(planeGroup);
+  graphRoot.add(labelGroup);
+}
+
+function labelFor(f, index) {
+  if (graph.mode === 'chain') {
+    return (f.step + 1) + '. ' + truncateText(shortFuncName(f.name), 16);
+  }
+  return truncateText(shortFuncName(f.name), 22);
+}
+
+function buildNodes() {
+  const group = new THREE.Group();
+  nodeMeshes.clear();
+  nodeLabels.clear();
+  graph.functions.forEach((f, index) => {
+    const pos = nodePos.get(f.uid);
+    if (!pos) return;
+    const color = pkgColorMap.get(f.package) ?? 0xffffff;
+    const geo = new THREE.SphereGeometry(NODE_RADIUS, 20, 16);
+    const mat = new THREE.MeshStandardMaterial({
+      color, transparent: true, opacity: 1,
+      roughness: 0.35, metalness: 0.1,
+      emissive: color, emissiveIntensity: 0.25
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.userData = {
+      uid: f.uid,
+      name: f.name,
+      package: f.package,
+      packageLabel: pkgById.has(f.package) ? pkgById.get(f.package).name : f.package,
+      depth: depths.get(f.package) ?? 0,
+      step: f.step,
+      total: graph.functions.length,
+      file: f.file,
+      line: f.line,
+      incoming: f.incoming,
+      prevFile: f.prevFile,
+      prevName: f.prevName,
+      index
+    };
+    group.add(mesh);
+    nodeMeshes.set(f.uid, mesh);
+
+    const colorHex = '#' + new THREE.Color(color).getHexString();
+    const sprite = makeLabel(labelFor(f, index), colorHex, { height: 1.34, fontSize: 26 });
+    sprite.position.set(pos.x, pos.y + 1.02, pos.z);
+    group.add(sprite);
+    nodeLabels.set(f.uid, sprite);
+  });
+  graphRoot.add(group);
+}
+
+function addArrow(curve, color, opacity, t, scale) {
+  const tip = curve.getPoint(t);
+  const tan = curve.getTangent(t).normalize();
+  const coneGeo = new THREE.ConeGeometry(0.27 * scale, 0.82 * scale, 10);
+  const coneMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
+  const arrow = new THREE.Mesh(coneGeo, coneMat);
+  arrow.position.copy(tip);
+  arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
+  graphRoot.add(arrow);
+  return arrow;
+}
+
+function buildEdges() {
+  const result = [];
+  const UP = new THREE.Vector3(0, 1, 0);
+
+  // ---- 函数调用边（chain 模式下每个节点都带 step，边按 chain 顺序绘制）----
+  for (const c of graph.calls) {
+    const p1 = nodePos.get(c.from);
+    const p2 = nodePos.get(c.to);
+    if (!p1 || !p2) continue;
+    const fromF = funcById.get(c.from);
+    const toF = funcById.get(c.to);
+    if (!fromF || !toF) continue;
+    const samePkg = fromF.package === toF.package;
+    const isCallback = c.kind && c.kind !== 'calls';
+
+    let curve;
+    if (isCallback) {
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      mid.y += 1.4;
+      curve = new THREE.QuadraticBezierCurve3(p1.clone(), mid, p2.clone());
+    } else if (samePkg) {
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      const dir = p2.clone().sub(p1);
+      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+      mid.add(perp.multiplyScalar(dir.length() * 0.18));
+      mid.y += 0.5;
+      curve = new THREE.QuadraticBezierCurve3(p1.clone(), mid, p2.clone());
+    } else {
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      mid.y += 2.2;
+      curve = new THREE.QuadraticBezierCurve3(p1.clone(), mid, p2.clone());
+    }
+
+    const color = isCallback ? COLOR_CALLBACK : (samePkg ? COLOR_INTRA : COLOR_CROSS);
+    const opacity = isCallback ? 0.9 : (samePkg ? 0.62 : 0.95);
+    const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(48));
+    const mat = isCallback
+      ? new THREE.LineDashedMaterial({ color, dashSize: 0.8, gapSize: 0.5, transparent: true, opacity })
+      : new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+    const line = new THREE.Line(geo, mat);
+    if (isCallback) line.computeLineDistances();
+    graphRoot.add(line);
+
+    const needArrow = graph.mode === 'chain' || !samePkg;
+    const arrow = needArrow ? addArrow(curve, color, Math.min(1, opacity + 0.02), 0.93, samePkg ? 0.82 : 1) : null;
+
+    result.push({
+      fromId: c.from, toId: c.to,
+      type: samePkg ? 'intra' : 'cross',
+      kind: c.kind || 'calls',
+      edgeLine: c.line,
+      lineObj: line, arrow,
+      baseOpacity: opacity
+    });
+  }
+
+  // ---- 包依赖边（平面中心之间紫色虚线 + 箭头，从依赖方指向被依赖方）----
+  for (const d of graph.packageDeps) {
+    const A = pkgLayout.get(d.from);
+    const B = pkgLayout.get(d.to);
+    if (!A || !B) continue;
+    const p1 = A.center.clone();
+    const p2 = B.center.clone();
+    const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+    const mat = new THREE.LineDashedMaterial({ color: COLOR_DEP, dashSize: 0.9, gapSize: 0.55, transparent: true, opacity: 0.5 });
+    const line = new THREE.Line(geo, mat);
+    line.computeLineDistances();
+    graphRoot.add(line);
+
+    const dir = p2.clone().sub(p1).normalize();
+    const coneGeo = new THREE.ConeGeometry(0.3, 0.9, 10);
+    const coneMat = new THREE.MeshBasicMaterial({ color: COLOR_DEP, transparent: true, opacity: 0.8 });
+    const arrow = new THREE.Mesh(coneGeo, coneMat);
+    arrow.position.copy(p1.clone().lerp(p2, 0.9));
+    arrow.quaternion.setFromUnitVectors(UP, dir);
+    graphRoot.add(arrow);
+
+    result.push({
+      fromId: d.from, toId: d.to, type: 'dep', kind: 'dep',
+      lineObj: line, arrow, baseOpacity: 0.5
+    });
+  }
+  return result;
+}
+
+/* ============================================================
+ * 8. 主渲染流程
+ * ============================================================ */
+function render(data) {
+  if (playTimer) stopPlay();
+  if (graphRoot) {
+    disposeGroup(graphRoot);
+    scene.remove(graphRoot);
+  }
+  graphRoot = new THREE.Group();
+  scene.add(graphRoot);
+  selectedNode = null;
+
+  graph = data;
+  pkgById = new Map(data.packages.map(p => [p.id, p]));
+  funcById = new Map(data.functions.map(f => [f.uid, f]));
+  pkgOfFunc = new Map(data.functions.map(f => [f.uid, f.package]));
+  pkgColorMap = new Map(data.packages.map((p, i) => [p.id, PALETTE[i % PALETTE.length]]));
+
+  const { depth, warnings } = computeDepths(data.packages, data.packageDeps);
+  depths = depth;
+  pkgLayout = layoutPackages(data.packages, data.functions, depth);
+  nodePos = layoutFunctions(data.functions, pkgLayout);
+
+  buildPlanes();
+  buildNodes();
+  edges = buildEdges();
+
+  document.title = data.title + ' · 3D 调用链地图';
+  document.getElementById('chain-title').textContent = data.title;
+  document.getElementById('chain-meta').textContent = data.subtitle +
+    (data.source ? '\n' + data.source : '');
+
+  updatePanels(warnings);
+  applyVisibility();
+  fitCamera();
+  applyHighlight();
+}
+
+/* ============================================================
+ * 9. 面板更新
+ * ============================================================ */
+function updatePanels(warnings) {
+  // 调用链列表
+  const chainList = document.getElementById('chain-list');
+  const chainSection = document.getElementById('chain-section-title');
+  const playBtn = document.getElementById('btn-play');
+  if (graph.mode === 'chain') {
+    chainSection.style.display = 'flex';
+    playBtn.style.display = '';
+    chainList.innerHTML = graph.functions.map((f, i) => {
+      const kind = f.incoming && f.incoming.kind && f.incoming.kind !== 'calls'
+        ? '<span class="chain-kind" title="' + escAttr(EDGE_KIND_LABEL[f.incoming.kind] || f.incoming.kind) + '">◆</span>' : '';
+      const title = [
+        '第 ' + (i + 1) + ' 步 · ' + f.name,
+        '包：' + f.package,
+        f.file ? '声明：' + f.file + ':' + f.line : '',
+        f.incoming && f.incoming.kind ? '入边：' + (EDGE_KIND_LABEL[f.incoming.kind] || f.incoming.kind) +
+          (f.incoming.line ? '（调用点 ' + (f.prevFile || '?') + ':' + f.incoming.line + '）' : '') : ''
+      ].filter(Boolean).join('\n');
+      return '<div class="chain-row" data-uid="' + escAttr(f.uid) + '" title="' + escAttr(title) + '">' +
+        '<span class="chain-step">' + (i + 1) + '</span>' +
+        '<span class="chain-nm">' + escHtml(shortFuncName(f.name)) + '</span>' +
+        kind +
+        '<span class="chain-pk">' + escHtml(f.packageLabel || pkgById.get(f.package)?.name || f.package) + '</span>' +
+        '</div>';
+    }).join('');
+    chainList.querySelectorAll('.chain-row').forEach(row => {
+      row.addEventListener('click', () => selectNode(row.dataset.uid));
+    });
+  } else {
+    chainSection.style.display = 'none';
+    playBtn.style.display = 'none';
+    chainList.innerHTML = '';
+  }
+
+  // 层级列表（自上而下）
+  const byDepth = new Map();
+  for (const p of graph.packages) {
+    const d = depths.get(p.id) ?? 0;
+    if (!byDepth.has(d)) byDepth.set(d, []);
+    byDepth.get(d).push(p);
+  }
+  let html = '';
+  for (const [d, pkgs] of [...byDepth.entries()].sort((a, b) => b[0] - a[0])) {
+    const names = pkgs.map(p => {
+      const c = '#' + new THREE.Color(pkgColorMap.get(p.id)).getHexString();
+      return '<span class="dot" style="background:' + c + '"></span>' + escHtml(p.name || p.id);
+    }).join(' &nbsp;');
+    html += '<div class="layer-row"><span class="layer-badge">L' + d + '</span>' +
+      '<span class="layer-names">' + names + '</span></div>';
+  }
+  document.getElementById('layer-list').innerHTML = html;
+
+  // 图例（包颜色已在层级列表里用圆点标注，这里只列边样式）
+  let legend = '<div class="legend-item"><span class="line-sample cross"></span>跨包调用</div>';
+  legend += '<div class="legend-item"><span class="line-sample intra"></span>同包调用</div>';
+  legend += '<div class="legend-item"><span class="line-sample callback"></span>回调 / 传值边</div>';
+  legend += '<div class="legend-item"><span class="line-sample dep"></span>包依赖</div>';
+  document.getElementById('legend').innerHTML = legend;
+
+  const warnBox = document.getElementById('warning');
+  warnBox.style.display = warnings && warnings.length ? 'block' : 'none';
+  warnBox.textContent = warnings ? warnings.join('\n') : '';
+}
+
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+function escAttr(s) { return escHtml(s).replace(/\n/g, '&#10;'); }
+
+function updateChainActive() {
+  document.querySelectorAll('.chain-row').forEach(row => {
+    row.classList.toggle('active', row.dataset.uid === selectedNode);
+  });
+}
+
+function updateDetail() {
+  const box = document.getElementById('detail');
+  if (!selectedNode) { box.classList.remove('show'); box.innerHTML = ''; return; }
+  const f = funcById.get(selectedNode);
+  if (!f) { box.classList.remove('show'); box.innerHTML = ''; return; }
+  const pkg = pkgById.get(f.package);
+  const lines = [];
+  lines.push('<b>' + (f.step != null && graph.mode === 'chain' ? '第 ' + (f.step + 1) + ' 步 · ' : '') +
+    escHtml(shortFuncName(f.name)) + '</b>');
+  lines.push('<span class="k">包：</span>' + escHtml(pkg ? pkg.name : f.package));
+  if (f.package && pkg && pkg.name !== f.package) lines.push('<span class="k">路径：</span>' + escHtml(f.package));
+  if (f.file) lines.push('<span class="k">声明：</span>' + escHtml(f.file) + ':' + f.line);
+  if (f.incoming && f.incoming.kind) {
+    let s = '<span class="k">入边：</span>' + escHtml(EDGE_KIND_LABEL[f.incoming.kind] || f.incoming.kind);
+    if (f.incoming.line) s += ' @ ' + escHtml(f.prevFile || '?') + ':' + f.incoming.line;
+    if (f.incoming.confidence != null) s += ' · conf ' + Number(f.incoming.confidence).toFixed(2);
+    lines.push(s);
+  }
+  if (f.id) lines.push('<span class="k">ID：</span>' + escHtml(f.id));
+  box.innerHTML = lines.join('<br>');
+  box.classList.add('show');
+}
+
+/* ============================================================
+ * 10. 可见性 / 高亮 / 播放
+ * ============================================================ */
+function applyVisibility() {
+  const showPlanes = document.getElementById('cb-planes').checked;
+  const showIntra  = document.getElementById('cb-intra').checked;
+  const showCross  = document.getElementById('cb-cross').checked;
+  const showCallback = document.getElementById('cb-callback').checked;
+  const showDep    = document.getElementById('cb-dep').checked;
+  if (planeGroup) planeGroup.visible = showPlanes;
+  if (labelGroup) labelGroup.visible = showPlanes;
+  for (const ed of edges) {
+    let v;
+    if (ed.type === 'dep') v = showDep;
+    else if (ed.kind && ed.kind !== 'calls') v = showCallback;
+    else v = ed.type === 'intra' ? showIntra : showCross;
+    ed.lineObj.visible = v;
+    if (ed.arrow) ed.arrow.visible = v;
+  }
+}
+
+function setEdgeOpacity(ed, o) {
+  ed.lineObj.material.opacity = o;
+  if (ed.arrow) ed.arrow.material.opacity = Math.max(o, 0.03);
+}
+
+function applyHighlight() {
+  if (!selectedNode) {
+    for (const m of nodeMeshes.values()) {
+      m.material.opacity = 1;
+      m.material.emissiveIntensity = 0.25;
+      m.scale.setScalar(1);
+    }
+    for (const l of nodeLabels.values()) l.material.opacity = 1;
+    for (const ed of edges) setEdgeOpacity(ed, ed.baseOpacity);
+    for (const pl of planeObjs) pl.mat.opacity = pl.baseOpacity;
+    updateChainActive();
+    updateDetail();
+    return;
+  }
+
+  const neighbors = new Set([selectedNode]);
+  for (const ed of edges) {
+    if (ed.type === 'dep') continue;
+    if (ed.fromId === selectedNode) neighbors.add(ed.toId);
+    if (ed.toId === selectedNode) neighbors.add(ed.fromId);
+  }
+
+  for (const [id, m] of nodeMeshes) {
+    if (id === selectedNode) {
+      m.material.opacity = 1; m.material.emissiveIntensity = 0.95; m.scale.setScalar(1.45);
+    } else if (neighbors.has(id)) {
+      m.material.opacity = 1; m.material.emissiveIntensity = 0.55; m.scale.setScalar(1.12);
+    } else {
+      m.material.opacity = 0.14; m.material.emissiveIntensity = 0.04; m.scale.setScalar(1);
+    }
+  }
+  for (const [id, l] of nodeLabels) {
+    l.material.opacity = id === selectedNode ? 1 : (neighbors.has(id) ? 0.8 : 0.16);
+  }
+
+  for (const ed of edges) {
+    if (ed.type === 'dep') { setEdgeOpacity(ed, ed.baseOpacity * 0.15); continue; }
+    const related = ed.fromId === selectedNode || ed.toId === selectedNode;
+    setEdgeOpacity(ed, related ? Math.min(1, ed.baseOpacity + 0.3) : 0.03);
+  }
+  for (const pl of planeObjs) pl.mat.opacity = pl.baseOpacity * 0.25;
+
+  updateChainActive();
+  updateDetail();
+}
+
+function selectNode(uid) {
+  selectedNode = uid || null;
+  applyHighlight();
+  if (selectedNode) {
+    // 详情在面板底部，选中后滚到可见位置（播放时不滚，避免遮挡链路列表）
+    const box = document.getElementById('detail');
+    if (box && box.classList.contains('show')) box.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function stopPlay() {
+  if (playTimer) clearTimeout(playTimer);
+  playTimer = null;
+  playIndex = 0;
+  const btn = document.getElementById('btn-play');
+  if (btn) btn.textContent = '▶ 播放';
+}
+
+function togglePlay() {
+  if (playTimer) { stopPlay(); return; }
+  if (!graph || !graph.functions.length) return;
+  playIndex = 0;
+  const btn = document.getElementById('btn-play');
+  btn.textContent = '⏸ 停止';
+  const tick = () => {
+    if (playIndex >= graph.functions.length) { stopPlay(); return; }
+    const f = graph.functions[playIndex++];
+    selectedNode = f.uid;
+    applyHighlight();
+    playTimer = setTimeout(tick, 900);
+  };
+  tick();
+}
+
+/* ============================================================
+ * 11. 相机自适应
+ * ============================================================ */
+function fitCamera() {
+  if (!nodePos.size) return;
+  const box = new THREE.Box3();
+  for (const p of nodePos.values()) box.expandByPoint(p);
+  for (const L of pkgLayout.values()) {
+    const w = (L.width || L.size) / 2;
+    const d = (L.depthSize || L.size) / 2;
+    box.expandByPoint(new THREE.Vector3(L.center.x - w, L.center.y, L.center.z - d));
+    box.expandByPoint(new THREE.Vector3(L.center.x + w, L.center.y, L.center.z + d));
+  }
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const radius = Math.max(size.x, size.y, size.z) * 0.5 + 2.5;
+  const fov = THREE.MathUtils.degToRad(camera.fov * 0.5);
+  const dist = Math.max(24, radius / Math.sin(fov) * 0.9);
+  camera.position.set(center.x + dist * 0.58, center.y + dist * 0.68, center.z + dist * 0.58);
+  controls.target.copy(center);
+  controls.maxDistance = Math.max(320, dist * 2.6);
+  controls.update();
+  sceneCenterY = center.y;
+}
+
+/* ============================================================
+ * 12. 交互：射线拾取 / 悬停 / 点击
+ * ============================================================ */
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const tooltip = document.getElementById('tooltip');
+let downPos = null;
+
+function pickNode(e) {
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects([...nodeMeshes.values()], false);
+  return hits.length ? hits[0].object : null;
+}
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  const mesh = pickNode(e);
+  if (mesh) {
+    const u = mesh.userData;
+    const lines = [];
+    lines.push('<b>' + escHtml(u.name) + '</b>');
+    if (graph.mode === 'chain') lines.push('步骤：' + (u.step + 1) + ' / ' + u.total);
+    lines.push('包：' + escHtml(u.packageLabel) + '（L' + u.depth + '）');
+    if (u.file) lines.push('声明：' + escHtml(u.file) + ':' + u.line);
+    if (u.incoming && u.incoming.kind) {
+      let s = '入边：' + escHtml(EDGE_KIND_LABEL[u.incoming.kind] || u.incoming.kind);
+      if (u.incoming.line) s += '<br>调用点：' + escHtml(u.prevFile || '?') + ':' + u.incoming.line;
+      if (u.incoming.confidence != null) s += '<br>置信度：' + Number(u.incoming.confidence).toFixed(2);
+      lines.push(s);
+    }
+    tooltip.innerHTML = lines.join('<br>');
+    tooltip.style.display = 'block';
+    tooltip.style.left = Math.min(e.clientX + 14, window.innerWidth - 350) + 'px';
+    tooltip.style.top = Math.min(e.clientY + 14, window.innerHeight - 190) + 'px';
+    renderer.domElement.style.cursor = 'pointer';
+  } else {
+    tooltip.style.display = 'none';
+    renderer.domElement.style.cursor = '';
+  }
+});
+
+renderer.domElement.addEventListener('pointerdown', (e) => { downPos = [e.clientX, e.clientY]; });
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downPos) return;
+  const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
+  downPos = null;
+  if (dx * dx + dy * dy > 25) return;
+  const mesh = pickNode(e);
+  selectNode(mesh ? mesh.userData.uid : null);
+});
+
+/* ============================================================
+ * 13. 控制面板 / JSON 面板事件
+ * ============================================================ */
+['cb-planes', 'cb-intra', 'cb-cross', 'cb-callback', 'cb-dep'].forEach(id =>
+  document.getElementById(id).addEventListener('change', applyVisibility)
+);
+
+document.getElementById('btn-reset').addEventListener('click', fitCamera);
+document.getElementById('btn-play').addEventListener('click', togglePlay);
+
+function showWarning(text) {
+  const warnBox = document.getElementById('warning');
+  warnBox.style.display = 'block';
+  warnBox.textContent = text;
+}
+
+function loadFromTextarea() {
+  try {
+    const data = normalizeData(JSON.parse(document.getElementById('json-input').value));
+    render(data);
+  } catch (err) {
+    showWarning('⚠ JSON 解析失败：' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+document.getElementById('btn-load').addEventListener('click', loadFromTextarea);
+document.getElementById('btn-rerender').addEventListener('click', loadFromTextarea);
+
+document.getElementById('btn-toggle-json').addEventListener('click', () => {
+  const panel = document.getElementById('json-panel');
+  panel.classList.toggle('collapsed');
+  document.getElementById('btn-toggle-json').textContent = panel.classList.contains('collapsed') ? '展开' : '收起';
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============================================================
+ * 14. 启动
+ * ============================================================ */
+document.getElementById('json-input').value = JSON.stringify(CHAIN_DATA, null, 2);
+try {
+  render(normalizeData(CHAIN_DATA));
+} catch (err) {
+  showWarning('⚠ 内置数据渲染失败：' + (err && err.message ? err.message : String(err)));
+}
+
+// 动画循环（OrbitControls 阻尼需要每帧 update）
+(function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+})();
+
+// 如果 CDN 模块加载失败，给出明确提示而不是空白页
+window.setTimeout(() => {
+  if (!document.querySelector('#scene-container canvas')) {
+    const fatal = document.getElementById('fatal');
+    fatal.style.display = 'flex';
+  }
+}, 8000);
+</script>
+</body>
+</html>

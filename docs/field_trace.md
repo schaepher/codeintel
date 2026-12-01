@@ -8618,3 +8618,25 @@ action；开库前先 `ValidateRuntimeData`）。
   跨文件被调函数仍解析到 `/requests`。
 - 测试：`integration/todo37_*.go`（Bindings/Paths/Invalidation/Identity 各正反例，
   多别名改写取 8 次查询验证确定性）；`scripts/verify.sh --quick` 通过。
+
+## §197 `export chain`：调用链 3D 分层 HTML 导出（2026-12-01）
+
+- **命令**：`codeintel export chain --from <A> --to <B> [--max-depth N]
+  [--out <file.html>] [--repo <path>]`；用 calls 边集查 A→B 最短链
+  （与 `query path --format calls` 同语义），`--out` 省略时 HTML 写 stdout。
+- **分层**：数据编排在 `action.ExportChain`（Path + GetSymbolsByIDs 补
+  file/line + 包依赖/标题/边类型计数）；`cli/export_chain.go` 只做参数
+  校验、模板注入与写文件（R89：渲染留 cli）。
+- **模板**：`cli/chain3d_template.html` 用 `go:embed` 编译进二进制，
+  唯一占位符 `__CHAIN_DATA__` 由 `json.MarshalIndent` 注入（`<` 被转
+  `\u003c`，符号名中的 `</script>` 不会提前闭合脚本）。
+- **契约**：嵌入 JSON 为 `{title, subtitle, source, chain:[{id,name,
+  package,file,line,kind,step,edge:{kind}}], packageDeps:[{from,to}]}`；
+  页面同时兼容 `query path --json` 与 `packages/functions/calls` 图数据，
+  包名可由 canonical ID 推导；`calls` 实线、`passes_to/passes_result` 虚线。
+- **失败语义**：不可达/深度不足 exit=1、不写文件（不导出只有端点的假链）；
+  缺 `--from/--to`、未知选项、非法 `--max-depth`、非 `.html/.htm` 的
+  `--out` 都在开库前 exit=2。
+- 测试：`action_chain_export_test.go`（calls/dataflow 边集、深度不足、
+  单节点）；`export_chain_test.go`（文件/stdout、`--x=y`、坏参数、不可达
+  不落盘、`</script>` 转义）。

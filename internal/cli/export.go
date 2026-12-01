@@ -15,11 +15,14 @@ import (
 
 // cmdExport 实现 `codeintel export [--out analysis.json]`（S4，field_trace.md §2）：
 // 从 function_field_summary 生成双层索引 JSON（字段 → 产生者/消费者）。
-// 子命令：export graph（Q89：Mermaid/DOT 导出）。
+// 子命令：export graph（Q89：Mermaid/DOT 导出）、export chain（3D HTML）。
 func cmdExport(args []string) int {
 	logger := zap.L()
 	logger.Debug("enter cmdExport")
 	defer logger.Debug("exit cmdExport")
+	if len(args) > 0 && args[0] == "chain" {
+		return cmdExportChain(args[1:])
+	}
 	if len(args) > 0 && args[0] == "graph" {
 		return cmdExportGraph(args[1:])
 	}
